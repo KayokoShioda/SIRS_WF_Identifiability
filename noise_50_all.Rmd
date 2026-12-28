@@ -1,0 +1,259 @@
+---
+title: "Parameter recovery, with noise"
+output: html_document
+date: "2025-09-08"
+---
+
+###### Log-normal noise
+###### 50 samples/day
+###### Temporal aggregation: 7 days
+###### 200 runs for each scenario
+###### 2 million initial samples; 10,000 resamples
+###### betaI, betaF, and betaW were sampled between 0 and 0.75 (between 0 and 1 in Scenario iv). 
+###### gamma and omega fixed
+
+
+
+```{r setup, include=FALSE}
+library(dplyr)
+library(ggplot2)
+library(tictoc)
+library(tidyr)
+library(stringr)
+# Project folder. By default this is the folder you run the script from.
+# To use another folder, set the environment variable SIRWF_DIR.
+project_dir <- Sys.getenv("SIRWF_DIR", unset = getwd())
+setwd(project_dir)
+
+dat0 <- NULL
+
+for (file in list.files(paste0("samps50_noise_unscaled/par_capture_res/"))){
+  tmp <- readRDS(paste0("samps50_noise_unscaled/par_capture_res/", file))
+  iTask <- str_split(file, "_")[[1]][6]
+  tmp <- tmp %>% mutate(iTask = iTask)
+  dat0 <- bind_rows(dat0, tmp)
+  }
+
+dat <- dat0 %>% 
+  rename(betaI_true = true_betaI, 
+         betaF_true = true_betaF, 
+         betaW_true = true_betaW)  %>%
+   mutate(across(3:18, as.numeric))
+
+bounds_all <- as.data.frame(rbind(
+  c("A", "i",   
+    0, 0.75,
+    0, 0.75,
+    0, 0.75),
+  c("A", "ii",  
+    0, 0.75,
+    0, 0.75,
+    0, 0.75),
+  c("A", "iii",
+    0, 0.75,
+    0, 0.75,
+    0, 0.75),
+  c("A", "iv",  
+    0, 1,
+    0, 1,
+    0, 1),
+  c("B", "i",   
+    0, 0.75,
+    0, 0.75,
+    0, 0.75),
+  c("B", "ii",  
+    0, 0.75,
+    0, 0.75,
+    0, 0.75),
+  c("B", "iii", 
+    0, 0.75,
+    0, 0.75,
+    0, 0.75),
+  c("B", "iv",  
+    0, 1,
+    0, 1,
+    0, 1),
+  c("C", "i",   
+    0, 0.75,
+    0, 0.75,
+    0, 0.75),
+  c("C", "ii",  
+    0, 0.75,
+    0, 0.75,
+    0, 0.75),
+  c("C", "iii",
+    0, 0.75,
+    0, 0.75,
+    0, 0.75),
+  c("C", "iv",  
+    0, 1,
+    0, 1,
+    0, 1),
+  c("D", "i",  
+    0, 0.75,
+    0, 0.75,
+    0, 0.75),
+  c("D", "ii",  
+    0, 0.75,
+    0, 0.75,
+    0, 0.75),
+  c("D", "iii", 
+    0, 0.75,
+    0, 0.75,
+    0, 0.75),
+  c("D", "iv",  
+    0, 1,
+    0, 1,
+    0, 1)))
+
+
+names(bounds_all) <- c("beta_scenario", "phi_scenario",
+                       "betaF_lb","betaF_ub",
+                       "betaI_lb","betaI_ub",
+                       "betaW_lb","betaW_ub")
+
+dat <- dat %>% left_join(bounds_all) %>%
+  mutate(contains0 = ifelse(lower_diff > 0, 0, 1))
+
+# Percentage of noisy datasets in which each parameter is identifiable
+summary_table <- dat %>%
+  mutate(across(c(betaF_lb, betaF_ub, betaI_lb,betaI_ub, betaW_lb, betaW_ub), as.numeric)) %>%
+  mutate(
+ 
+    # Identifiable if the lower bound of the 95% CrI (rounded) is between
+    # 1/10 and 10 times the true value
+    is_betaI_id = ifelse(round(lower_betaI, 3) >= (betaI_true / 10) & round(lower_betaI, 3) <= (betaI_true * 10), 1, 0),
+    
+    is_betaF_id = ifelse(round(lower_betaF, 3) >= (betaF_true / 10) & round(lower_betaF, 3) <= (betaF_true * 10), 1, 0),
+    
+    is_betaW_id = ifelse(round(lower_betaW, 3) >= (betaW_true / 10) & round(lower_betaW, 3) <= (betaW_true * 10), 1, 0),
+    
+    # Difference identifiable if F and W are identifiable and the 95% CrI of the difference is above 0
+    is_diff_id  = is_betaF_id & is_betaW_id & contains0 == 0
+  ) %>% 
+  # Group by scenarios and calculate the percentages
+  group_by(phi_scenario, beta_scenario) %>%
+  summarise(
+    pct_betaI_id = mean(is_betaI_id) * 100,
+    pct_betaF_id = mean(is_betaF_id) * 100,
+    pct_betaW_id = mean(is_betaW_id) * 100,
+    pct_diff_id  = mean(is_diff_id) * 100,
+    .groups = "drop"
+  )
+
+
+
+summary_table <- dat %>%
+  mutate(across(c(betaF_lb, betaF_ub, betaI_lb, betaI_ub, betaW_lb, betaW_ub), as.numeric)) %>%
+  mutate(
+    # Identifiable if the lower bound of the 95% CrI (rounded) is between
+    # 1/10 and 10 times the true value
+    is_betaI_id = ifelse(round(lower_betaI, 3) >= (betaI_true / 10) & round(lower_betaI, 3) <= (betaI_true * 10), 1, 0),
+    
+    is_betaF_id = ifelse(round(lower_betaF, 3) >= (betaF_true / 10) & round(lower_betaF, 3) <= (betaF_true * 10), 1, 0),
+    
+    is_betaW_id = ifelse(round(lower_betaW, 3) >= (betaW_true / 10) & round(lower_betaW, 3) <= (betaW_true * 10), 1, 0),
+    
+    # Difference identifiable if F and W are identifiable and the 95% CrI of the difference is above 0
+    is_diff_id  = is_betaF_id & is_betaW_id & contains0 == 0,
+    
+    # True values in CI (only among identifiable)
+    betaI_true_in_CI = is_betaI_id & (betaI_true >= lower_betaI & betaI_true <= upper_betaI),
+    
+    betaF_true_in_CI = is_betaF_id & (betaF_true >= lower_betaF & betaF_true <= upper_betaF),
+    
+    betaW_true_in_CI = is_betaW_id & (betaW_true >= lower_betaW & betaW_true <= upper_betaW),
+    
+    # Both F and W identifiable (for diff denominator)
+    both_F_W_id = is_betaF_id & is_betaW_id
+  ) %>%
+  group_by(phi_scenario, beta_scenario) %>%
+  summarise(
+    pct_betaI_id = round(mean(is_betaI_id) * 100, 1),
+    pct_betaI_coverage = ifelse(sum(is_betaI_id) > 0, round(sum(betaI_true_in_CI) / sum(is_betaI_id) * 100, 1), NA),
+    
+    pct_betaF_id = round(mean(is_betaF_id) * 100, 1),
+    pct_betaF_coverage = ifelse(sum(is_betaF_id) > 0, round(sum(betaF_true_in_CI) / sum(is_betaF_id) * 100, 1), NA),
+    
+    pct_betaW_id = round(mean(is_betaW_id) * 100, 1),
+    pct_betaW_coverage = ifelse(sum(is_betaW_id) > 0, round(sum(betaW_true_in_CI) / sum(is_betaW_id) * 100, 1), NA),
+    
+    pct_diff_id = ifelse(sum(both_F_W_id) > 0, round(sum(is_diff_id) / sum(both_F_W_id) * 100, 1), NA),
+    .groups = "drop"
+  )
+
+summary_table[is.na(summary_table)] <- 0
+```
+
+## {.tabset}
+### Proportions
+Proportion of samples in which true beta is within sample 95% CrI and correct order is identified (betaF > betaW). 
+
+```{r, echo = F}
+knitr::kable(summary_table, "markdown")
+
+```
+
+### Error bar plots
+Each horizontal line represents one sample's 95% CrI. Dots are the median value of the sample. Blue lines mark 0.005 and 0.75, and the red line is the true value. 
+```{r, echo = F, fig.height=10, fig.width= 10}
+tmp <- dat %>% filter(beta_scenario == "C", phi_scenario == "iii")
+
+ggplot(dat, aes(x = med_betaI, y = iTask)) +
+  geom_errorbarh(aes(xmin = lower_betaI, xmax = upper_betaI), height = 0.2) +
+  geom_point(color = "lightblue", size = 0.5) +
+  geom_vline(aes(xintercept = betaI_true), color = "red") + 
+  geom_vline(aes(xintercept = 0.005), color = "blue")+ 
+  geom_vline(aes(xintercept = 0.75), color = "blue")+
+  theme_minimal() +
+  labs(title = "BetaI median values and 95% CrIs",
+       x = "BetaI",
+       y = "") + 
+  facet_grid(cols = vars(beta_scenario), rows = vars(phi_scenario)) + 
+  theme_bw() + 
+  theme(
+    axis.title.y = element_blank(), # Removes the y-axis label/title
+    axis.text.y = element_blank(),  # Removes the tick mark labels/numbers
+    axis.ticks.y = element_blank(), # Removes the tick marks themselves
+    axis.line.y = element_blank()   # Removes the axis line
+  ) 
+
+ggplot(dat, aes(x = med_betaF, y = iTask)) +
+  geom_errorbarh(aes(xmin = lower_betaF, xmax = upper_betaF), height = 0.2) +
+  geom_point(color = "lightgreen", size = 0.5) +
+  geom_vline(aes(xintercept = betaF_true), color = "red") + 
+  geom_vline(aes(xintercept = 0.005), color = "blue")+ 
+  geom_vline(aes(xintercept = 0.75), color = "blue")+
+  theme_minimal() +
+  labs(title = "BetaF median values and 95% CrIs",
+       x = "BetaF",
+       y = "") + 
+  facet_grid(cols = vars(beta_scenario), rows = vars(phi_scenario)) + 
+  theme_bw() + 
+  theme(
+    axis.title.y = element_blank(), # Removes the y-axis label/title
+    axis.text.y = element_blank(),  # Removes the tick mark labels/numbers
+    axis.ticks.y = element_blank(), # Removes the tick marks themselves
+    axis.line.y = element_blank()   # Removes the axis line
+  ) 
+
+ggplot(dat, aes(x = med_betaW, y = iTask)) +
+  geom_errorbarh(aes(xmin = lower_betaW, xmax = upper_betaW), height = 0.2) +
+  geom_point(color = "orange", size = 0.5) +
+  geom_vline(aes(xintercept = betaW_true), color = "red") + 
+  geom_vline(aes(xintercept = 0.005), color = "blue")+ 
+  geom_vline(aes(xintercept = 0.75), color = "blue")+
+  theme_minimal() +
+  labs(title = "BetaW median values and 95% CrIs",
+       x = "BetaW",
+       y = "") + 
+  facet_grid(cols = vars(beta_scenario), rows = vars(phi_scenario)) + 
+  theme_bw() + 
+  theme(
+    axis.title.y = element_blank(), # Removes the y-axis label/title
+    axis.text.y = element_blank(),  # Removes the tick mark labels/numbers
+    axis.ticks.y = element_blank(), # Removes the tick marks themselves
+    axis.line.y = element_blank()   # Removes the axis line
+  ) 
+```
+

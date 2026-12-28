@@ -1,0 +1,649 @@
+##### No noise, Ft and Wt unscaled 
+###### 2,000,000 initial samples, 10,000 resamples
+###### 50 samples/day
+###### Temporal aggregation: 7 days
+###### Sampling bounds were chosen based on earlier runs
+
+
+
+```{r setup, include=FALSE}
+library(dplyr)
+library(ggplot2)
+library(tidyr)
+library(knitr)
+library(stringr)
+
+get_mode <- function(v) {
+  uniqv <- unique(v)
+  uniqv[which.max(tabulate(match(v, uniqv)))]
+}
+
+# Project folder. By default this is the folder you run the script from.
+# To use another folder, set the environment variable SIRWF_DIR.
+project_dir <- Sys.getenv("SIRWF_DIR", unset = getwd())
+setwd(file.path(project_dir, "samps50_unscaled/results"))
+
+dat <- NULL
+
+for (file in list.files("time_series/")){
+    tmp <- readRDS(paste0("time_series/", file))
+    beta = substring(str_split(file, "_")[[1]][3], nchar(str_split(file, "_")[[1]][3]))
+    phi = str_split(file, "_")[[1]][5]
+    tmp <- tmp %>% mutate(beta_scenario = beta, phi_scenario = phi)
+    dat <- bind_rows(dat, tmp)
+}
+
+true_ts <- NULL
+
+for (file in list.files("true_ts/")){
+    tmp <- readRDS(paste0("true_ts/", file))
+    beta = substring(str_split(file, "_")[[1]][3], nchar(str_split(file, "_")[[1]][3]))
+    phi = str_split(file, "_")[[1]][5]
+    tmp <- tmp %>% mutate(beta_scenario = beta, phi_scenario = phi)
+    true_ts <- bind_rows(true_ts, tmp)
+}
+
+
+pars0 <- NULL
+
+for (file in list.files(paste0("optimized_pars/"))){
+    tmp <- readRDS(paste0("optimized_pars/", file))
+    tmp <- tmp %>% mutate(true_betaI = as.numeric(true_betaI),
+                          true_betaF = as.numeric(true_betaF),
+                          true_betaW = as.numeric(true_betaW))
+    pars0 <- bind_rows(pars0, tmp)
+}
+
+
+pars <- pars0 %>% 
+  mutate(true_betaI = 0.05,
+         true_betaF = ifelse(beta_scenario == "A", 0.075, 
+                      ifelse(beta_scenario == "B", 0.09, 
+                      ifelse(beta_scenario == "C", 0.1, 0.12))),
+         true_betaW = ifelse(beta_scenario == "A", 0.075, 
+                      ifelse(beta_scenario == "B", 0.06, 
+                      ifelse(beta_scenario == "C", 0.05, 0.03)))) %>%
+  group_by(beta_scenario, phi_scenario) %>%
+  summarise(betaI = median(as.numeric(med_betaI)), 
+            betaW = median(as.numeric(med_betaW)), 
+            betaF = median(as.numeric(med_betaF)),
+            true_betaI = get_mode(true_betaI),
+            true_betaF = get_mode(true_betaF),
+            true_betaW = get_mode(true_betaW))
+
+# Resampled parameter sets
+resamps <- NULL
+
+for (file in list.files(paste0("all_resamples/"))){
+    tmp <- readRDS(paste0("all_resamples/", file))
+    resamps <- bind_rows(resamps, tmp)
+}
+
+resamps <- resamps %>%
+  mutate(diff = betaF - betaW)
+
+# Add CrIs to pars
+meds <- resamps %>%
+  group_by(beta_scenario, phi_scenario) %>%
+  summarise(betaI_l_cri = quantile(as.numeric(betaI), probs = 0.025)[[1]],
+            betaI_u_cri = quantile(as.numeric(betaI), probs = 0.975)[[1]],
+            betaF_l_cri = quantile(as.numeric(betaF), probs = 0.025)[[1]],
+            betaF_u_cri = quantile(as.numeric(betaF), probs = 0.975)[[1]],
+            betaW_l_cri = quantile(as.numeric(betaW), probs = 0.025)[[1]],
+            betaW_u_cri = quantile(as.numeric(betaW), probs = 0.975)[[1]])
+
+
+pars <- pars %>% 
+  left_join(meds)
+
+# Get CrI for betaF-betaW
+
+diffs <- resamps %>%
+  group_by(beta_scenario, phi_scenario) %>%
+   summarise(diff_l_cri = quantile(as.numeric(diff), probs = 0.025)[[1]],
+             diff_u_cri = quantile(as.numeric(diff), probs = 0.975)[[1]]) %>%
+  mutate(diff_cri = paste0(round(diff_l_cri, 3), ", ", round(diff_u_cri, 3)),
+         contains0 = ifelse(diff_l_cri <= 0, "Yes", "No"))
+
+```
+
+## {.tabset}
+
+### Medians and 95% CrIs
+```{r, include = F}
+pars_bI <- pars %>% 
+  select(beta_scenario, phi_scenario, betaI, 
+         lower_cri = betaI_l_cri, upper_cri = betaI_u_cri,
+         true_betaI) %>%
+  mutate(value = betaI, name = "betaI", type = "Estimated parameter value") %>%
+  select(beta_scenario, phi_scenario, name, value, type, 
+         lower_cri, upper_cri, true_betaI) %>%
+  rename(true_beta = true_betaI)
+
+pars_bF <- pars %>% 
+  select(beta_scenario, phi_scenario, betaF, 
+         lower_cri = betaF_l_cri, upper_cri = betaF_u_cri, 
+         true_betaF) %>%
+  mutate(value = betaF, name = "betaF", type = "Estimated parameter value") %>%
+  select(beta_scenario, phi_scenario, name, value, type, 
+         lower_cri, upper_cri,true_betaF)%>%
+  rename(true_beta = true_betaF)
+
+pars_bW <- pars %>% 
+  select(beta_scenario, phi_scenario, betaW, 
+         lower_cri = betaW_l_cri, upper_cri = betaW_u_cri, 
+         true_betaW) %>%
+  mutate(value = betaW, name = "betaW", type = "Estimated parameter value") %>%
+  select(beta_scenario, phi_scenario, name, value, type, 
+         lower_cri, upper_cri, true_betaW)%>%
+  rename(true_beta = true_betaW)
+
+pars1 <- rbind(pars_bI, pars_bF, pars_bW) %>%
+  mutate(value = round(value, 3), 
+         lower_cri = round(lower_cri, 3), 
+         upper_cri = round(upper_cri, 3)) %>%
+  rename(parameter = name, 
+         `mle` = value, 
+        `true beta value` = true_beta)
+ 
+rownames(pars1) <- NULL
+
+source(file.path(project_dir, "samps50_unscaled/visualizations/bounds_all.R")) 
+
+pars2 <- pars1 %>% 
+  left_join(bounds_all) %>%
+  mutate(
+    
+    # Lower Identifiability Rule:
+    # Unidentifiable if rounded lower_cri is < 1/10th or > 10x the true value
+    # We use 1 as 'identifiable' and 0 as 'unidentifiable'
+    identifiable_lower = if_else(
+      round(lower_cri, 3) >= (`true beta value` / 10) & round(lower_cri, 3) <= (`true beta value` * 10),
+      1, 0
+    ),
+    
+    # Upper Identifiability Rule:
+    # Unidentifiable if upper_cri is within 10% of the upper sampling bound
+    # (i.e., upper_cri >= 90% of the bound)
+    upper_samp_bound = as.numeric(`upper sampling bound`),
+    identifiable_upper = if_else(
+    upper_cri  < (upper_samp_bound* 0.9),
+      1, 0
+    )
+  )  %>%
+  select(beta_scenario:lower_cri, identifiable_lower, upper_cri,   `upper sampling bound`, identifiable_upper, `true beta value`)
+
+pars3 <- pars2 %>% 
+  mutate(lower_cri2 = ifelse(identifiable_lower == 1, lower_cri, 0), 
+         upper_cri2 = ifelse(identifiable_upper==1, upper_cri, "NI"), 
+         final = paste0(mle, " (", lower_cri2, ", ", upper_cri2, ")"),
+         final_star = ifelse(identifiable_lower == 1 & identifiable_upper == 1, paste0(final, "*"), final), 
+         identifiable = ifelse(identifiable_lower == 1 & identifiable_upper == 1, 1, 0)) %>%
+  select(beta_scenario:parameter, identifiable, final_star) %>%
+  pivot_wider(names_from = parameter, values_from = c(final_star, identifiable)) 
+
+diffs_ci <- diffs %>% left_join(pars3) %>%
+  mutate(
+        # Construct the diffs_ci string
+    diffs_ci = case_when(
+      # Both are identifiable
+      identifiable_betaF == 1 & identifiable_betaW == 1 & contains0  == "No" ~ (diff_cri),
+      identifiable_betaF == 1 & identifiable_betaW == 1 & contains0 == "Yes" ~ "CrI contains 0",
+      
+      # Unidentifiable scenarios
+      identifiable_betaF  == 0 & identifiable_betaW == 1 ~ "Beta F unidentifiable",
+      identifiable_betaF  == 1 & identifiable_betaW == 0 ~ "Beta W unidentifiable",
+      identifiable_betaF  == 0 & identifiable_betaW == 0 ~ "Beta F and Beta W unidentifiable",
+      
+      TRUE ~ "Check Logic"
+    )
+  ) %>%  select(beta_scenario, phi_scenario, final_star_betaI, final_star_betaF, final_star_betaW, diffs_ci) %>%
+  arrange(phi_scenario)
+```
+
+```{r, echo = F}
+
+kable(diffs_ci, "markdown")
+
+
+```
+### eTables 1-4
+#### eTable 1 Scenario i
+```{r, echo = F, warning = F, message = F}
+dat_i <- dat %>% filter(phi_scenario == "i", 
+                        time > 365) 
+
+mean_prev_est <- dat_i %>% 
+  filter(variable == "I") %>%
+  group_by(beta_scenario, phi_scenario) %>%
+  summarise(mean_prev = mean(median))  %>% 
+  pivot_wider(values_from=mean_prev, 
+  names_from = beta_scenario) %>%
+  mutate(source = "mean prev")
+
+amp <- dat_i %>% group_by(time) %>%
+  filter(variable == "I") %>%
+  group_by(beta_scenario, phi_scenario, time) %>%
+  summarise(I = mean(median))%>%
+  group_by(beta_scenario, phi_scenario) %>%
+  summarise(min_prev = min(I), max_prev = max(I)) %>%
+  mutate(amp = max_prev-min_prev) %>% 
+  select(-c(min_prev, max_prev)) %>%
+  pivot_wider(values_from=amp,  names_from = beta_scenario) %>%
+  mutate(source = "amp")
+
+af <- dat_i %>%
+  filter(variable!="I") %>%
+  group_by(beta_scenario, phi_scenario, variable) %>%
+  summarise(mean_prev_grp = mean(median))  %>% 
+  pivot_wider(values_from=mean_prev_grp,  names_from = beta_scenario)%>%
+  mutate(source = variable) %>% select(-c(variable)) %>%
+  arrange(match(source, c("prop_Ihh", "prop_Ihf", "prop_Ihw")))
+
+
+etab_i <- rbind(mean_prev_est, amp, af)
+
+kable(etab_i, "markdown")
+
+```
+
+#### eTable 2 Scenario ii
+```{r, echo = F, warning = F, message = F}
+dat_ii <- dat %>% filter(phi_scenario == "ii", 
+                        time > 365) 
+
+mean_prev_est <- dat_ii %>% 
+  filter(variable == "I") %>%
+  group_by(beta_scenario, phi_scenario) %>%
+  summarise(mean_prev = mean(median))  %>% 
+  pivot_wider(values_from=mean_prev, 
+  names_from = beta_scenario) %>%
+  mutate(source = "mean prev")
+
+amp <- dat_ii %>% group_by(time) %>%
+  filter(variable == "I") %>%
+  group_by(beta_scenario, phi_scenario, time) %>%
+  summarise(I = mean(median))%>%
+  group_by(beta_scenario, phi_scenario) %>%
+  summarise(min_prev = min(I), max_prev = max(I)) %>%
+  mutate(amp = max_prev-min_prev) %>% 
+  select(-c(min_prev, max_prev)) %>%
+  pivot_wider(values_from=amp,  names_from = beta_scenario) %>%
+  mutate(source = "amp")
+
+af <- dat_ii %>%
+  filter(variable!="I") %>%
+  group_by(beta_scenario, phi_scenario, variable) %>%
+  summarise(mean_prev_grp = mean(median))  %>% 
+  pivot_wider(values_from=mean_prev_grp,  names_from = beta_scenario)%>%
+  mutate(source = variable) %>% select(-c(variable))%>%
+  arrange(match(source, c("prop_Ihh", "prop_Ihf", "prop_Ihw")))
+
+
+etab_ii <- rbind(mean_prev_est, amp, af)
+
+kable(etab_ii, "markdown")
+
+```
+
+#### eTable 3 Scenario iii
+```{r, echo = F, warning = F, message = F}
+dat_iii <- dat %>% filter(phi_scenario == "iii", 
+                        time > 365) 
+
+mean_prev_est <- dat_iii %>% 
+  filter(variable == "I") %>%
+  group_by(beta_scenario, phi_scenario) %>%
+  summarise(mean_prev = mean(median))  %>% 
+  pivot_wider(values_from=mean_prev, 
+  names_from = beta_scenario) %>%
+  mutate(source = "mean prev")
+
+amp <- dat_iii %>% group_by(time) %>%
+  filter(variable == "I") %>%
+  group_by(beta_scenario, phi_scenario, time) %>%
+  summarise(I = mean(median))%>%
+  group_by(beta_scenario, phi_scenario) %>%
+  summarise(min_prev = min(I), max_prev = max(I)) %>%
+  mutate(amp = max_prev-min_prev) %>% 
+  select(-c(min_prev, max_prev)) %>%
+  pivot_wider(values_from=amp,  names_from = beta_scenario) %>%
+  mutate(source = "amp")
+
+af <- dat_iii %>%
+  filter(variable!="I") %>%
+  group_by(beta_scenario, phi_scenario, variable) %>%
+  summarise(mean_prev_grp = mean(median))  %>% 
+  pivot_wider(values_from=mean_prev_grp,  names_from = beta_scenario)%>%
+  mutate(source = variable) %>% select(-c(variable))%>%
+  arrange(match(source, c("prop_Ihh", "prop_Ihf", "prop_Ihw")))
+
+
+etab_iii <- rbind(mean_prev_est, amp, af)
+
+kable(etab_iii, "markdown")
+
+```
+
+
+#### eTable 4 Scenario iv
+```{r, echo = F, warning = F, message = F}
+dat_iv <- dat %>% filter(phi_scenario == "iv", 
+                        time > 365) 
+
+mean_prev_est <- dat_iv %>% 
+  filter(variable == "I") %>%
+  group_by(beta_scenario, phi_scenario) %>%
+  summarise(mean_prev = mean(median))  %>% 
+  pivot_wider(values_from=mean_prev, 
+  names_from = beta_scenario) %>%
+  mutate(source = "mean prev")
+
+amp <- dat_iv %>% group_by(time) %>%
+  filter(variable == "I") %>%
+  group_by(beta_scenario, phi_scenario, time) %>%
+  summarise(I = mean(median))%>%
+  group_by(beta_scenario, phi_scenario) %>%
+  summarise(min_prev = min(I), max_prev = max(I)) %>%
+  mutate(amp = max_prev-min_prev) %>% 
+  select(-c(min_prev, max_prev)) %>%
+  pivot_wider(values_from=amp,  names_from = beta_scenario) %>%
+  mutate(source = "amp")
+
+af <- dat_iv %>%
+  filter(variable!="I") %>%
+  group_by(beta_scenario, phi_scenario, variable) %>%
+  summarise(mean_prev_grp = mean(median))  %>% 
+  pivot_wider(values_from=mean_prev_grp,  names_from = beta_scenario)%>%
+  mutate(source = variable) %>% select(-c(variable))%>%
+  arrange(match(source, c("prop_Ihh", "prop_Ihf", "prop_Ihw")))
+
+
+etab_iv <- rbind(mean_prev_est, amp, af)
+
+kable(etab_iv, "markdown")
+```
+
+
+### Plots
+Proportion of children infected from food (Ihf), people (Ihh), or water (Ihw) using the estimated parameters (median with 50% and 95% CrIs) and true parameters. 
+```{r, echo = F, fig.height=9, fig.width=12, warning=F, message=FALSE}
+# Names of the variables to plot
+current_levels <- unique(dat$variable[dat$variable != "I"])
+
+dat %>%
+  filter(variable != "I", time > 365) %>%
+  ggplot(aes(x = time, color = variable, fill = variable)) +
+  geom_ribbon(aes(ymin = low_95, ymax = high_95), alpha = 0.15, color = NA) +
+  geom_ribbon(aes(ymin = low_50, ymax = high_50), alpha = 0.3, color = NA) +
+  geom_line(aes(y = median, linetype = "Estimated"), linewidth = 0.5) +
+  geom_line(data = filter(true_ts, time > 365) %>% rename(variable = name) %>% filter(variable != "I"), 
+            aes(y = value, color = variable, linetype = "True"), 
+            linewidth = 0.5) + 
+  facet_grid(beta_scenario ~ phi_scenario, labeller = label_both) +
+  scale_linetype_manual(values = c("Estimated" = "solid", "True" = "dashed")) +
+  
+  # Colors: food = red, human = green, water = blue
+  scale_color_manual(
+    values = c("#E41A1C", "#4DAF4A", "#377EB8"), 
+    labels = c("Food", "Human", "Water")
+  ) +
+  scale_fill_manual(
+    values = c("#E41A1C", "#4DAF4A", "#377EB8"), 
+    labels = c("Food", "Human", "Water")
+  ) +
+  
+  labs(y = "Proportion", x = "Time", color = "", fill = "", linetype = "") +
+  theme_minimal() +
+  theme(
+    legend.position = "bottom",
+    legend.box = "horizontal",
+    panel.border = element_rect(color = "grey80", fill = NA),
+    strip.background = element_rect(fill = "grey95")
+  )
+
+# 1. Prevalence using the true parameters, by scenario
+true_I_data <- true_ts %>% filter(time > 365) %>%
+  select(beta_scenario, phi_scenario, time, I) %>% 
+  distinct()
+
+# 2. Plot
+dat %>%
+  filter(variable == "I", time > 365) %>%
+  ggplot(aes(x = time)) +
+  # Shaded ribbons (50% and 95% CrIs)
+  geom_ribbon(aes(ymin = low_95, ymax = high_95), fill = "steelblue", alpha = 0.15) +
+  geom_ribbon(aes(ymin = low_50, ymax = high_50), fill = "steelblue", alpha = 0.6) +
+  
+  # Estimated line - map color and linetype to "Estimated"
+  geom_line(aes(y = median, color = "Estimated", linetype = "Estimated"), linewidth = 1) +
+  
+  # True line - map color and linetype to "True"
+  geom_line(data = true_I_data, aes(y = I, color = "True", linetype = "True"), linewidth = 1) +
+  
+  # Set the colors and line types
+  scale_color_manual(values = c("Estimated" = "steelblue", "True" = "black")) +
+  scale_linetype_manual(values = c("Estimated" = "solid", "True" = "dashed")) +
+  
+  # Facet by both variables
+  facet_grid(beta_scenario ~ phi_scenario, labeller = label_both) +
+  
+  labs(y = "Proportion Infected",
+       x = "Time",
+       color = "",
+       linetype = "") +
+  
+  theme_minimal() +
+  theme(
+    legend.position = "bottom",
+    panel.border = element_rect(color = "grey80", fill = NA),
+    strip.background = element_rect(fill = "grey95")
+  )
+ 
+I_dat <- dat %>% group_by(time) %>%
+  filter(variable == "I", time > 365) %>%
+  group_by(beta_scenario, phi_scenario, time) %>%
+  summarise(I = mean(median))%>%
+  group_by(beta_scenario, phi_scenario) %>%
+  summarise(mean_prev = mean(I), min_prev = min(I), max_prev = max(I))
+
+
+mean_prev_est <- dat %>%
+  filter(variable == "I", time > 365) %>%
+  group_by(beta_scenario, phi_scenario) %>%
+  summarise(mean_prev = mean(median))  %>%
+  pivot_wider(values_from=mean_prev,
+              names_from = phi_scenario)
+
+
+mean_prev_true <- true_ts %>%
+  group_by(beta_scenario, phi_scenario) %>%
+  summarise(mean_prev = mean(I)) %>% pivot_wider(values_from=mean_prev,
+                                                 names_from = phi_scenario)
+```
+
+##### Summary stats prevalence
+```{r, echo = F}
+kable(I_dat, "markdown")
+```
+
+##### Average prevalence using estimated parameters
+```{r, echo = F}
+kable(mean_prev_est, "markdown")
+```
+
+##### Average prevalence using true parameters
+```{r, echo = F}
+kable(mean_prev_true, "markdown")
+
+```
+
+### Likelihoods
+
+#### {.tabset}
+##### $\beta$ scenario A, $\phi$ scenario i
+```{r, echo = F, fig.height=5, fig.width=8, message = F}
+beta_sc <- "A"
+phi_sc <- "i"
+
+source(file.path(project_dir, "samps50_unscaled/visualizations/graph_code_50.R")) 
+b;a;kable(n_uniq, "markdown")
+```
+
+##### $\beta$ scenario A, $\phi$ scenario ii
+```{r, echo = F, fig.height=5, fig.width=8, message = F}
+beta_sc <- "A"
+phi_sc <- "ii"
+
+source(file.path(project_dir, "samps50_unscaled/visualizations/graph_code_50.R")) 
+b;a;kable(n_uniq, "markdown")
+
+
+```
+
+##### $\beta$ scenario A, $\phi$ scenario iii
+```{r, echo = F, fig.height=5, fig.width=8, message = F}
+beta_sc <- "A"
+phi_sc <- "iii"
+
+source(file.path(project_dir, "samps50_unscaled/visualizations/graph_code_50.R"))  
+b;a;kable(n_uniq, "markdown")
+
+```
+
+##### $\beta$ scenario A, $\phi$ scenario iv
+```{r, echo = F, fig.height=5, fig.width=8, message = F}
+beta_sc <- "A"
+phi_sc <- "iv"
+
+source(file.path(project_dir, "samps50_unscaled/visualizations/graph_code_50.R"))  
+b;a;kable(n_uniq, "markdown")
+
+```
+
+##### $\beta$ scenario B, $\phi$ scenario i
+```{r, echo = F, fig.height=5, fig.width=8, message = F}
+beta_sc <- "B"
+phi_sc <- "i"
+
+source(file.path(project_dir, "samps50_unscaled/visualizations/graph_code_50.R"))  
+b;a;kable(n_uniq, "markdown")
+
+
+```
+
+##### $\beta$ scenario B, $\phi$ scenario ii
+```{r, echo = F, fig.height=5, fig.width=8, message = F}
+beta_sc <- "B"
+phi_sc <- "ii"
+
+source(file.path(project_dir, "samps50_unscaled/visualizations/graph_code_50.R"))  
+b;a;kable(n_uniq, "markdown")
+
+```
+
+##### $\beta$ scenario B, $\phi$ scenario iii
+```{r, echo = F, fig.height=5, fig.width=8, message = F}
+beta_sc <- "B"
+phi_sc <- "iii"
+
+source(file.path(project_dir, "samps50_unscaled/visualizations/graph_code_50.R"))  
+b;a;kable(n_uniq, "markdown")
+
+
+```
+
+##### $\beta$ scenario B, $\phi$ scenario iv
+```{r, echo = F, fig.height=5, fig.width=8, message = F}
+beta_sc <- "B"
+phi_sc <- "iv"
+
+source(file.path(project_dir, "samps50_unscaled/visualizations/graph_code_50.R"))  
+b;a;kable(n_uniq, "markdown")
+
+```
+
+##### $\beta$ scenario C, $\phi$ scenario i
+```{r, echo = F, fig.height=5, fig.width=8, message = F}
+beta_sc <- "C"
+phi_sc <- "i"
+
+source(file.path(project_dir, "samps50_unscaled/visualizations/graph_code_50.R"))  
+b;a;kable(n_uniq, "markdown")
+
+
+```
+
+##### $\beta$ scenario C, $\phi$ scenario ii
+```{r, echo = F, fig.height=5, fig.width=8, message = F}
+beta_sc <- "C"
+phi_sc <- "ii"
+
+source(file.path(project_dir, "samps50_unscaled/visualizations/graph_code_50.R"))  
+b;a;kable(n_uniq, "markdown")
+
+
+```
+
+##### $\beta$ scenario C, $\phi$ scenario iii
+```{r, echo = F, fig.height=5, fig.width=8, message = F}
+beta_sc <- "C"
+phi_sc <- "iii"
+
+source(file.path(project_dir, "samps50_unscaled/visualizations/graph_code_50.R"))  
+b;a;kable(n_uniq, "markdown")
+
+
+```
+
+##### $\beta$ scenario C, $\phi$ scenario iv
+```{r, echo = F, fig.height=5, fig.width=8, message = F}
+beta_sc <- "C"
+phi_sc <- "iv"
+
+source(file.path(project_dir, "samps50_unscaled/visualizations/graph_code_50.R"))  
+b;a;kable(n_uniq, "markdown")
+
+
+```
+
+##### $\beta$ scenario D, $\phi$ scenario i
+```{r, echo = F, fig.height=5, fig.width=8, message = F}
+beta_sc <- "D"
+phi_sc <- "i"
+
+source(file.path(project_dir, "samps50_unscaled/visualizations/graph_code_50.R"))  
+b;a;kable(n_uniq, "markdown")
+
+```
+
+##### $\beta$ scenario D, $\phi$ scenario ii
+```{r, echo = F, fig.height=5, fig.width=8, message = F}
+beta_sc <- "D"
+phi_sc <- "ii"
+
+source(file.path(project_dir, "samps50_unscaled/visualizations/graph_code_50.R"))  
+b;a;kable(n_uniq, "markdown")
+
+```
+
+##### $\beta$ scenario D, $\phi$ scenario iii
+```{r, echo = F, fig.height=5, fig.width=8, message = F}
+beta_sc <- "D"
+phi_sc <- "iii"
+
+source(file.path(project_dir, "samps50_unscaled/visualizations/graph_code_50.R"))  
+b;a;kable(n_uniq, "markdown")
+
+```
+
+##### $\beta$ scenario D, $\phi$ scenario iv
+```{r, echo = F, fig.height=5, fig.width=8, message = F}
+beta_sc <- "D"
+phi_sc <- "iv"
+
+source(file.path(project_dir, "samps50_unscaled/visualizations/graph_code_50.R"))  
+b;a;kable(n_uniq, "markdown")
+
+```
+
